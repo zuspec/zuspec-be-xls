@@ -19,8 +19,9 @@ from zuspec.ir.core.anchor import AnchorTable
 from zuspec.ir.core.engine import BuildResult, Constraints, Reason, Verdict
 
 from . import xir
+from .from_fesv import normalize, wants_normalize
 from .lower_fn import lower_functions
-from .lower_proc import lower_component
+from .lower_proc import codegen_flags, lower_component
 from .overlay import xls_overlay
 from .printer import format_package
 from .testing.xlstools import find_tool
@@ -32,17 +33,25 @@ class XlsEngineError(Exception):
 
 
 def _lower(roots: Sequence[ir.Base], top: str) -> xir.Package:
+    return _lower_comp(roots, top)[0]
+
+
+def _lower_comp(roots: Sequence[ir.Base], top: str):
+    """``(package, component as lowered)``; the component is None for functions."""
     named = {getattr(r, "name", None): r for r in roots}
     node = named.get(top)
     if isinstance(node, ir.DataTypeComponent):
-        return lower_component(node)
+        if wants_normalize(node):
+            # fw-hdl-fe-sv's shape (task block, API endpoints, packed structs).
+            node = normalize(node, roots)
+        return lower_component(node), node
     fns = [r for r in roots if isinstance(r, ir.Function)]
     if node is None or not fns:
         raise XlsEngineError(f"no component or function named {top!r}")
     pkg = xir.Package(name=top)
     lower_functions(pkg, fns)
     pkg.top = top
-    return pkg
+    return pkg, None
 
 
 class XlsEngine:
@@ -93,7 +102,8 @@ class XlsEngine:
             params["reset_active_low"] = constraints.reset_active_low
         p = types.SimpleNamespace(**params)
 
-        pkg = _lower(roots, top)
+        pkg, comp = _lower_comp(roots, top)
+        flags = codegen_flags(comp, pkg) if comp is not None else []
         module = constraints.module_name or p.module_name or re.sub(r"\W", "_", pkg.top or top)
         os.makedirs(workdir, exist_ok=True)
         path = {k: os.path.join(workdir, f"{module}{ext}") for k, ext in (
@@ -110,7 +120,7 @@ class XlsEngine:
                 [f"--output_signature_path={path['signature']}",
                  f"--output_schedule_ir_path={path['schedule_ir']}",
                  f"--output_block_ir_path={path['block_ir']}",
-                 f"--output_verilog_line_map_path={path['line_map']}"]]
+                 f"--output_verilog_line_map_path={path['line_map']}"] + flags]
         with open(log, "w") as lf:
             for cmd in cmds:
                 lf.write(" ".join(cmd) + "\n")

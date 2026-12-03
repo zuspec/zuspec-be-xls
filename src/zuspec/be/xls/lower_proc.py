@@ -453,7 +453,9 @@ def codegen_flags(comp: ir.DataTypeComponent, pkg: xir.Package) -> List[str]:
     goes in the stage that ``rd`` is sampled in, so the two are kept in one
     stage too; and ``rd`` must reach the logic without a register, so the
     block's single-value channels are not flopped
-    (``--flop_single_value_channels=false``)."""
+    (``--flop_single_value_channels=false``). Likewise a block's wires
+    (pragma ``fw_wire``, from ``from_fesv.normalize``): an input is used in the
+    cycle it is driven and an output is the state register itself."""
     run = _find_run(comp)
     if not run.metadata.get("fw_step"):
         return []
@@ -473,6 +475,7 @@ def codegen_flags(comp: ir.DataTypeComponent, pkg: xir.Package) -> List[str]:
         if "req" in m and "rd" in m:
             cons.append(f"{m['rd']}:recv:{m['req']}:send:0:0")
     flags = ["--io_constraints=" + ",".join(cons)] if cons else []
-    if mems:
+    wires = any(f.pragmas and f.pragmas.get("fw_wire") for f in comp.fields)
+    if mems or wires:
         flags.append("--flop_single_value_channels=false")
     return flags
